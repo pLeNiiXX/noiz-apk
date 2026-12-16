@@ -405,6 +405,20 @@ class AppDatabase {
     return RawStopRecord.fromMap(rows.first);
   }
 
+  /// Short names of the given routes (`route_id` → `route_short_name`).
+  Future<Map<String, String>> getRouteShortNames(List<String> routeIds) async {
+    if (routeIds.isEmpty) return const {};
+    await _ensureOpen();
+    final placeholders = List.filled(routeIds.length, '?').join(',');
+    final rows = await _executor.runSelect(
+      'SELECT route_id, route_short_name FROM routes WHERE route_id IN ($placeholders)',
+      routeIds,
+    );
+    return {
+      for (final r in rows) r['route_id']! as String: r['route_short_name']! as String,
+    };
+  }
+
   /// Resolves which lines (L1, L2) serve a specific station.
   Future<Set<String>> getServedLinesForStation(String stationId) async {
     await _ensureOpen();
@@ -507,10 +521,9 @@ class AppDatabase {
       JOIN stop_times s2 ON s1.trip_id = s2.trip_id AND s1.stop_sequence < s2.stop_sequence
       JOIN trips t ON s1.trip_id = t.trip_id
       JOIN routes r ON t.route_id = r.route_id
-      WHERE (s1.stop_id = ? OR s1.stop_id LIKE ?)
-        AND (s2.stop_id = ? OR s2.stop_id LIKE ?)
+      WHERE s1.stop_id = ? AND s2.stop_id = ?
       LIMIT 1;
-    ''', [originStopId, '%$originStopId%', destStopId, '%$destStopId%']);
+    ''', [originStopId, destStopId]);
     if (rows.isEmpty) return null;
     return DirectRouteRecord.fromMap(rows.first);
   }

@@ -1,13 +1,19 @@
 import 'package:bizkaia_transit/core/utils/geo.dart';
+import 'package:bizkaia_transit/data/live/official_alerts_service.dart';
 import 'package:bizkaia_transit/data/local/app_database.dart';
 import 'package:bizkaia_transit/domain/models/saved_trip_models.dart';
 import 'package:bizkaia_transit/domain/models/transit_models.dart';
 import 'package:bizkaia_transit/domain/repositories/transit_repository.dart';
 
 class TransitRepositoryImpl implements TransitRepository {
-  TransitRepositoryImpl({required AppDatabase database}) : _db = database;
+  TransitRepositoryImpl({
+    required AppDatabase database,
+    OfficialAlertsService? alerts,
+  })  : _db = database,
+        _alerts = alerts ?? OfficialAlertsService();
 
   final AppDatabase _db;
+  final OfficialAlertsService _alerts;
 
   @override
   Future<List<TransitOperator>> getOperators({
@@ -53,45 +59,42 @@ class TransitRepositoryImpl implements TransitRepository {
     DateTime? atTime,
   }) async {
     final time = atTime ?? DateTime.now();
-    final activeServices = await _db.getActiveServiceIds(time);
-    final minTime = '${time.hour.toString().padLeft(2, '0')}:'
-        '${time.minute.toString().padLeft(2, '0')}:00';
+    final today = DateTime(time.year, time.month, time.day);
+    String hhmm(int minutesOfServiceDay) =>
+        '${(minutesOfServiceDay ~/ 60).toString().padLeft(2, '0')}:'
+        '${(minutesOfServiceDay % 60).toString().padLeft(2, '0')}:00';
+    final nowMinutes = time.hour * 60 + time.minute;
 
-    var rawDepartures = await _db.getDepartures(
-      stationId: stopId,
-      destinationStopId: destinationStopId,
-      activeServiceIds: activeServices.isNotEmpty
-          ? activeServices
-          : {'daily_regular'},
-      minDepartureTime: minTime,
-      limit: 15,
-    );
-
-    // If no departures remaining for today (e.g. late night), show upcoming morning departures
-    if (rawDepartures.isEmpty) {
-      rawDepartures = await _db.getDepartures(
+    // Official GTFS times belong to a service day and can pass 24:00 (a trip
+    // at "24:35" of yesterday's service runs at 00:35 today). So we look at:
+    // yesterday's late trips, today's from now, and tomorrow's if today is over.
+    Future<List<(DateTime, RawDepartureRecord)>> fetch(DateTime serviceDay, int fromMinutes) async {
+      final services = await _db.getActiveServiceIds(serviceDay);
+      if (services.isEmpty) return const [];
+      final rows = await _db.getDepartures(
         stationId: stopId,
         destinationStopId: destinationStopId,
-        activeServiceIds: activeServices.isNotEmpty
-            ? activeServices
-            : {'daily_regular'},
-        minDepartureTime: '06:00:00',
+        activeServiceIds: services,
+        minDepartureTime: hhmm(fromMinutes),
         limit: 15,
       );
+      return [for (final r in rows) (serviceDay, r)];
     }
 
-    // The query includes the current minute (minTime is HH:MM:00), so compare
-    // at minute resolution: 23:05 at 23:05:30 leaves now, not tomorrow.
-    final thisMinute =
-        DateTime(time.year, time.month, time.day, time.hour, time.minute);
-    return rawDepartures.map((raw) {
+    var found = [
+      ...await fetch(today.subtract(const Duration(days: 1)), nowMinutes + 24 * 60),
+      ...await fetch(today, nowMinutes),
+    ];
+    if (found.length < 15) {
+      found = [...found, ...await fetch(today.add(const Duration(days: 1)), 0)];
+    }
+
+    final departures = found.map((entry) {
+      final (serviceDay, raw) = entry;
       final parts = raw.departureTime.split(':');
-      final hour = int.tryParse(parts[0]) ?? time.hour;
-      final minute = int.tryParse(parts[1]) ?? time.minute;
-      var sched = DateTime(time.year, time.month, time.day, hour % 24, minute);
-      if (sched.isBefore(thisMinute)) {
-        sched = sched.add(const Duration(days: 1));
-      }
+      final hour = int.tryParse(parts[0]) ?? 0;
+      final minute = int.tryParse(parts.length > 1 ? parts[1] : '0') ?? 0;
+      final sched = serviceDay.add(Duration(hours: hour, minutes: minute));
       final remaining = sched.difference(time).inMinutes;
 
       return Departure(
@@ -103,16 +106,18 @@ class TransitRepositoryImpl implements TransitRepository {
         lineCode: raw.inferredLine ?? 'L1',
         scheduledTime: sched,
         scheduledTimeFormatted:
-            '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}',
+            '${(hour % 24).toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}',
         minutesRemaining: remaining > 0 ? remaining : 0,
-        // No GTFS-RT feed is merged into departures yet, so every time shown
-        // is the theoretical schedule. Flip these once trip updates are fused.
+        // Official timetable (GTFS). No GTFS-RT feed is merged into
+        // departures yet, so every time shown is the scheduled one.
         isTheoretical: true,
         isRealtime: false,
         operatorId: operatorId ?? 'metro',
         status: 'scheduled',
       );
-    }).toList();
+    }).toList()
+      ..sort((a, b) => a.scheduledTime.compareTo(b.scheduledTime));
+    return departures.take(15).toList();
   }
 
   @override
@@ -334,80 +339,92 @@ class TransitRepositoryImpl implements TransitRepository {
   }
 
   @override
-  Future<List<ServiceAlert>> getServiceAlerts({
+  Future<ServiceAlertsSnapshot> getServiceAlerts({
     TransitTerritory? territory,
     String? operatorId,
   }) async {
-    final alerts = [
-      const ServiceAlert(
-        id: 'alt_01',
-        operatorId: 'renfe',
-        territory: TransitTerritory.bizkaia,
-        lineName: 'C-3',
-        severity: 'warning',
-        title: 'Obras en la vía: retrasos entre Llodio y Orduña',
-        description:
-            'Trabajos de mantenimiento en catenaria entre Llodio y Orduña. Posibles demoras de 5 a 10 minutos.',
-        activePeriod: 'Hoy todo el día',
-        affectedStopIds: ['renfe_llodio', 'renfe_orduna'],
-      ),
-      const ServiceAlert(
-        id: 'alt_02',
-        operatorId: 'bizkaibus',
-        territory: TransitTerritory.bizkaia,
-        lineName: 'A3247',
-        severity: 'info',
-        title: 'Refuerzo de servicio especial al Aeropuerto',
-        description:
-            'Frecuencia intensificada a 15 min en la línea Bilbao Termibus - Loiu Aireportua.',
-        activePeriod: 'Hasta las 23:30',
-        affectedStopIds: ['bizkaibus_termibus', 'bizkaibus_aireportua'],
-      ),
-      const ServiceAlert(
-        id: 'alt_03',
-        operatorId: 'dbus',
-        territory: TransitTerritory.gipuzkoa,
-        lineName: '28',
-        severity: 'warning',
-        title: 'Corte temporal en Boulevard por evento',
-        description:
-            'Línea 28 traslada su cabecera provisionalmente a Plaza Gipuzkoa.',
-        activePeriod: '16:00 a 20:00',
-        affectedStopIds: ['dbus_boulevard'],
-      ),
-      const ServiceAlert(
-        id: 'alt_04',
-        operatorId: 'tuvisa',
-        territory: TransitTerritory.araba,
-        lineName: 'BEI',
-        severity: 'info',
-        title: 'BEI funcionamiento regular sin incidencias',
-        description: 'Tiempos de paso cada 7 minutos en todo el anillo circular.',
-        activePeriod: 'En curso',
-        affectedStopIds: ['tuvisa_prado', 'tuvisa_boulevard_vitoria'],
-      ),
-      const ServiceAlert(
-        id: 'alt_05',
-        operatorId: 'euskotren',
-        territory: TransitTerritory.gipuzkoa,
-        lineName: 'E2',
-        severity: 'severe',
-        title: 'Corte parcial en tramo Topo Hendaia',
-        description:
-            'Transbordo en autobús habilitado entre Irun Ficoba y Hendaia por obras en estación.',
-        activePeriod: 'Hasta el domingo',
-        affectedStopIds: ['euskotren_hendaia', 'renfe_irun'],
-      ),
-    ];
+    final OfficialAlertsResult result;
+    try {
+      result = await _alerts.fetch();
+    } on AlertsUnavailableOnWeb catch (e) {
+      return ServiceAlertsSnapshot(alerts: const [], unavailableReason: e.toString());
+    }
 
-    return alerts.where((a) {
-      if (territory != null && territory != TransitTerritory.all && a.territory != territory) {
-        return false;
+    final names = await _db.getRouteShortNames(
+      {for (final a in result.alerts) ...a.routeIds}.toList(),
+    );
+    final alerts = <ServiceAlert>[];
+    for (final a in result.alerts) {
+      final op = TransitOperator.fromId(a.operatorId);
+      if (a.operatorId == 'renfe' && !a.namesEuskadiRoute) {
+        // National feed: keep station-only alerts for stations in Euskadi.
+        var known = false;
+        for (final id in a.stopIds) {
+          if (await _db.getStopById(id) != null) {
+            known = true;
+            break;
+          }
+        }
+        if (!known) continue;
       }
-      if (operatorId != null && a.operatorId != operatorId) {
-        return false;
+      var alertTerritory = op.territory;
+      for (final id in a.stopIds) {
+        final stop = await _db.getStopById(id);
+        if (stop == null) continue;
+        // Same split as the schedule builder: Araba below 42.96° N,
+        // Gipuzkoa east of 2.42° W, Bizkaia otherwise.
+        alertTerritory = stop.stopLat < 42.96
+            ? TransitTerritory.araba
+            : stop.stopLon > -2.42
+                ? TransitTerritory.gipuzkoa
+                : TransitTerritory.bizkaia;
+        break;
       }
-      return true;
-    }).toList();
+      final lines = {
+        for (final r in a.routeIds)
+          if (names[r] != null && names[r]!.isNotEmpty) names[r]!,
+      }.toList()
+        ..sort();
+      alerts.add(ServiceAlert(
+        id: a.id,
+        operatorId: a.operatorId,
+        territory: alertTerritory,
+        lineName: a.operatorId == 'metro'
+            ? 'Metro'
+            : lines.isEmpty
+                ? op.name
+                : lines.length > 3
+                    ? '${lines.take(3).join(' · ')} +${lines.length - 3}'
+                    : lines.join(' · '),
+        severity: a.severity,
+        title: a.title,
+        description: a.networkWide && a.body.isNotEmpty
+            ? '${a.body}\n\nAfecta a toda la red.'
+            : a.body,
+        activePeriod: _until(a.end),
+        affectedStopIds: a.stopIds,
+      ));
+    }
+
+    return ServiceAlertsSnapshot(
+      alerts: alerts.where((a) {
+        if (territory != null && territory != TransitTerritory.all && a.territory != territory) {
+          return false;
+        }
+        return operatorId == null || a.operatorId == operatorId;
+      }).toList(),
+      failedOperatorIds: result.failedOperators,
+    );
+  }
+
+  static String? _until(DateTime? end) {
+    if (end == null) return null;
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final hhmm = '${two(end.hour)}:${two(end.minute)}';
+    if (end.year == now.year && end.month == now.month && end.day == now.day) {
+      return 'Hasta las $hhmm';
+    }
+    return 'Hasta el ${end.day}/${end.month} a las $hhmm';
   }
 }

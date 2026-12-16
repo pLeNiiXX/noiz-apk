@@ -19,6 +19,18 @@
 - **Estado y Navegación:** `flutter_riverpod` + `go_router` (`StatefulShellRoute`)
 - **Red y Protobuf:** `dio` + bindings Dart de GTFS-Realtime (decodificación en `Isolate`)
 
+## ▶️ Arrancar en local
+
+Los horarios no van en el repositorio (pesan unos 20 MB y caducan): se generan con los GTFS oficiales de Open Data Euskadi.
+
+```bash
+python3 tools/build_gtfs/build_transit_db.py   # crea assets/db/transit.sqlite (45 días desde hoy)
+cp env/dev.example.json env/dev.json           # y rellena las claves
+flutter run --dart-define-from-file=env/dev.json
+```
+
+Detalles del compilador de horarios en [`tools/build_gtfs/README.md`](tools/build_gtfs/README.md). Las incidencias salen en directo de los feeds GTFS-RT de Metro Bilbao, Bizkaibus, Euskotren y Renfe (solo en Android e iOS: los feeds no permiten leerse desde el navegador).
+
 ## 📐 Desarrollo guiado por especificaciones (OpenSpec)
 
 Este proyecto utiliza **OpenSpec** para gobernar los cambios y especificaciones de arquitectura y capacidades:

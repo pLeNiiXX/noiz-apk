@@ -78,6 +78,22 @@ class ServiceAlert {
   final List<String> affectedStopIds;
 }
 
+/// Official alerts in force plus the operators whose feed could not be read,
+/// so a failed feed is never shown as "no incidents".
+class ServiceAlertsSnapshot {
+  const ServiceAlertsSnapshot({
+    required this.alerts,
+    this.failedOperatorIds = const [],
+    this.unavailableReason,
+  });
+
+  final List<ServiceAlert> alerts;
+  final List<String> failedOperatorIds;
+
+  /// Set when no feed can be read from this platform (the web build).
+  final String? unavailableReason;
+}
+
 /// Unified Transit Repository for all operators and modes across Euskadi.
 abstract class TransitRepository {
   Future<List<TransitOperator>> getOperators({TransitTerritory? territory});
@@ -116,7 +132,7 @@ abstract class TransitRepository {
     required String destination,
   });
 
-  Future<List<ServiceAlert>> getServiceAlerts({
+  Future<ServiceAlertsSnapshot> getServiceAlerts({
     TransitTerritory? territory,
     String? operatorId,
   });

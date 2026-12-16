@@ -52,6 +52,26 @@ La aplicación móvil debe incluir en la pantalla de información legal y crédi
 
 ---
 
+## 2b. Feeds que usa la app
+
+Horarios (GTFS estático, `tools/build_gtfs/build_transit_db.py`), todos desde el índice
+`https://opendata.euskadi.eus/transport/moveuskadi/data-index-gtfs.json` (Open Data Euskadi, CC BY 4.0):
+Metro Bilbao, Renfe Cercanías, Euskotren (con los tranvías de Bilbao y Vitoria-Gasteiz), Bizkaibus,
+Bilbobus, Dbus, Lurraldebus (Pesa, Ekialdebus, La Guipuzcoana, Goierrialdea, TBH, Tolosaldea y
+Euskotren Bus), TUVISA, Álavabus, Funicular de Artxanda y La Unión. Cada compilación guarda las URL
+en `manifest.json → sources`.
+
+Avisos en tiempo real (GTFS-RT Alerts, `lib/data/live/`):
+
+| Operador | URL |
+|---|---|
+| Metro Bilbao (CTB) | `https://ctb-gtfs-rt.s3.eu-south-2.amazonaws.com/metro-bilbao-service-alerts.pb` |
+| Bizkaibus | `https://baliabideak.bizkaia.eus/Bizkaibus/GTFSRealTime/FeedAlerts.pb` |
+| Euskotren | `https://opendata.euskadi.eus/transport/moveuskadi/euskotren/gtfsrt_euskotren_alerts.pb` |
+| Renfe Cercanías | `https://gtfsrt.renfe.com/alerts.pb` (estatal; la app se queda con Bilbao, San Sebastián y las estaciones de Euskadi) |
+
+Ninguno envía cabeceras CORS: la versión web no puede leerlos sin un proxy.
+
 ## 3. Protocolo de Revisión Periódica
 
 1. **Chequeo Semanal Automatizado:** El script `tools/verify_feeds.sh` se ejecuta en GitHub Actions para verificar la vigencia de los endpoints.

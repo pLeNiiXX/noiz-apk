@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:bizkaia_transit/core/constants/transit_constants.dart';
 import 'package:bizkaia_transit/core/theme/app_colors.dart';
 import 'package:bizkaia_transit/domain/models/saved_trip_models.dart';
+import 'package:bizkaia_transit/domain/repositories/transit_repository.dart';
 import 'package:bizkaia_transit/presentation/providers/transit_providers.dart';
 import 'package:bizkaia_transit/presentation/screens/stop/stop_departures_screen.dart';
 
@@ -31,6 +32,7 @@ class ServiceAlertsScreen extends ConsumerWidget {
     final ranked = ref.watch(rankedServiceAlertsProvider);
     final filter = ref.watch(_alertsOperatorFilterProvider);
     final hasRealFix = ref.watch(userLocationProvider) != null;
+    final snapshot = ref.watch(serviceAlertsProvider).valueOrNull;
 
     return Scaffold(
       backgroundColor: AppColors.darkBackground,
@@ -54,7 +56,9 @@ class ServiceAlertsScreen extends ConsumerWidget {
                 ),
               ),
             ),
-            const SliverToBoxAdapter(child: _SampleDataNotice()),
+            SliverToBoxAdapter(
+              child: _FeedStatusNotice(snapshot: snapshot),
+            ),
             ...ranked.when(
               loading: () => const [
                 SliverFillRemaining(
@@ -78,6 +82,9 @@ class ServiceAlertsScreen extends ConsumerWidget {
                 ),
               ],
               data: (all) {
+                // No feed readable here (web): the notice explains it; an
+                // empty list would read as "no incidents".
+                if (snapshot?.unavailableReason != null) return const [];
                 final nearby = all
                     .where(
                       (r) =>
@@ -141,13 +148,31 @@ class ServiceAlertsScreen extends ConsumerWidget {
   }
 }
 
-/// The alerts feed is not connected yet: say so instead of passing the
-/// bundled examples off as live incidents.
-class _SampleDataNotice extends StatelessWidget {
-  const _SampleDataNotice();
+/// Where the alerts come from, and which operator feeds could not be read
+/// right now (a failed feed must never read as "no incidents").
+class _FeedStatusNotice extends StatelessWidget {
+  const _FeedStatusNotice({required this.snapshot});
+
+  final ServiceAlertsSnapshot? snapshot;
 
   @override
   Widget build(BuildContext context) {
+    final s = snapshot;
+    if (s == null) return const SizedBox.shrink();
+    final String text;
+    if (s.unavailableReason != null) {
+      text = '${s.unavailableReason} Las incidencias en directo están en la app '
+          'para Android e iOS.';
+    } else if (s.failedOperatorIds.isNotEmpty) {
+      final names = s.failedOperatorIds
+          .map((id) => TransitOperator.fromId(id).name)
+          .join(', ');
+      text = 'Avisos oficiales de Metro Bilbao, Bizkaibus, Euskotren y Renfe. '
+          'Ahora no se han podido leer los de: $names.';
+    } else {
+      text = 'Avisos oficiales de Metro Bilbao, Bizkaibus, Euskotren y Renfe '
+          'Cercanías. El resto de operadores no publica incidencias en abierto.';
+    }
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -155,19 +180,20 @@ class _SampleDataNotice extends StatelessWidget {
         color: AppColors.darkSurfaceElevated,
         borderRadius: BorderRadius.circular(12),
       ),
-      child: const Row(
+      child: Row(
         children: [
           Icon(
-            Icons.info_outline_rounded,
+            s.failedOperatorIds.isEmpty && s.unavailableReason == null
+                ? Icons.info_outline_rounded
+                : Icons.error_outline_rounded,
             size: 16,
             color: AppColors.darkTextSecondary,
           ),
-          SizedBox(width: 8),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Avisos de ejemplo: la conexión con los avisos oficiales de '
-              'los operadores aún no está activa.',
-              style: TextStyle(
+              text,
+              style: const TextStyle(
                 color: AppColors.darkTextSecondary,
                 fontSize: 12,
                 height: 1.3,

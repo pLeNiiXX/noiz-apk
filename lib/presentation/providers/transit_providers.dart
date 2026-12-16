@@ -175,9 +175,9 @@ final nearbyStopsProvider = FutureProvider<List<Stop>>((ref) async {
   );
 });
 
-/// Service alerts across all of Euskadi.
+/// Official service alerts across all of Euskadi (GTFS-RT feeds).
 final serviceAlertsProvider =
-    FutureProvider<List<ServiceAlert>>((ref) async {
+    FutureProvider<ServiceAlertsSnapshot>((ref) async {
   final repo = ref.watch(transitRepositoryProvider);
   return repo.getServiceAlerts();
 });
@@ -194,7 +194,7 @@ typedef RankedAlert = ({
 /// measured against the user's position (or Plaza Moyúa as fallback).
 final rankedServiceAlertsProvider =
     FutureProvider<List<RankedAlert>>((ref) async {
-  final alerts = await ref.watch(serviceAlertsProvider.future);
+  final alerts = (await ref.watch(serviceAlertsProvider.future)).alerts;
   final here = await ref.watch(resolvedUserLocationProvider.future);
   final repo = ref.watch(transitRepositoryProvider);
 

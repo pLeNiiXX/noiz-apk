@@ -27,9 +27,9 @@ La app ya compila para navegador: `flutter build web --release` con los mismos `
 
 ## Honestidad de datos (importante)
 
-- **Horarios sintéticos.** `tools/build_gtfs/build_transit_db.py` no descarga GTFS: las paradas están puestas a mano y los horarios los genera el propio script ("Synthesizing realistic schedules"). Antes de publicar hay que cargar los GTFS reales.
+- **Horarios oficiales.** `tools/build_gtfs/build_transit_db.py` descarga los GTFS oficiales de los 13 operadores desde Open Data Euskadi (Moveuskadi) y los guarda tal cual: paradas, líneas, viajes y horas reales. Guarda una ventana de 45 días desde el día en que se ejecuta, así que hay que regenerarlo cada pocas semanas (ver `tools/build_gtfs/README.md`).
 - **"En directo" falso.** El repositorio marcaba casi todas las salidas como tiempo real sin que hubiera ningún feed GTFS-RT conectado. Ahora todas se muestran como **"Según horario"** hasta que se fusione el tiempo real (`transit_repository_impl.dart`, bloque comentado).
-- **Avisos de ejemplo.** Las 5 incidencias están escritas en el código. La pantalla lo dice en un aviso visible hasta que se conecte el feed oficial.
+- **Avisos oficiales.** Las incidencias salen de los feeds GTFS-RT de Metro Bilbao, Bizkaibus, Euskotren y Renfe Cercanías (`lib/data/live/`). Si un feed falla, la pantalla dice cuál; nunca lo presenta como "sin incidencias". En el navegador no se pueden leer (los feeds no envían cabeceras CORS) y la pantalla lo explica.
 
 ## Pendiente
 
@@ -37,5 +37,5 @@ La app ya compila para navegador: `flutter build web --release` con los mismos `
 2. **Otro proyecto Supabase.** `TransitConstants.defaultStorageBucketUrl` apunta a `zbwrjtncyblaxaarbmsr`, no al de `env/dev.json`.
 3. **iOS sin proyecto.** `ios/` no tiene `Runner.xcodeproj`, `Info.plist` ni `AppDelegate`. Hay que generarlo (`flutter create --platforms ios .`), añadir los textos de permisos, `NSSupportsLiveActivities` y el canal nativo `com.bizkaia.transit/live_trip`. Hace falta un Mac con Xcode.
 4. **Política de privacidad.** Falta una URL pública, y también la URL web para pedir el borrado de cuenta que exige Google Play.
-5. **Parte II** (ingesta GTFS/GTFS-RT, Edge Functions, `feed_health`) sin empezar.
+5. **Parte II.** La ingesta GTFS y los avisos ya están; faltan el tiempo real de las salidas, la regeneración automática de horarios (Edge Functions o GitHub Actions) y `feed_health`.
 6. **Plugins con KGP.** `home_widget` y `sign_in_with_apple` aplican el Kotlin Gradle Plugin; Flutter avisa de que en versiones futuras dejará de compilar.
