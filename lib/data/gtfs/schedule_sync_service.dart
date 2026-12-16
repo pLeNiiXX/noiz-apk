@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/constants/transit_constants.dart';
+import '../local/connection/replace_database.dart';
 
 /// Status of the schedule pack synchronization process.
 enum SyncStatus {
@@ -139,12 +140,13 @@ class ScheduleSyncService {
     final dbFile = File(dbPath);
     final manifestFile = File(manifestPath);
 
-    // If database does not exist or is legacy > 10MB single-operator pack, seed bundled DB
-    if (!dbFile.existsSync() || dbFile.lengthSync() < 1024 || dbFile.lengthSync() > 10 * 1024 * 1024) {
+    // No database yet: seed the bundled one. (The official timetable is
+    // ~20 MB, so file size says nothing about how old a database is.)
+    if (!dbFile.existsSync() || dbFile.lengthSync() < 1024) {
       try {
         final data = await rootBundle.load('assets/db/transit.sqlite');
         final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-        await dbFile.writeAsBytes(bytes, flush: true);
+        await installTransitDatabase(dbPath, bytes);
       } catch (_) {}
     }
 
@@ -271,13 +273,11 @@ class ScheduleSyncService {
         }
       }
 
-      // 5. Atomic swap: rename temporary file to target database file
-      if (dbFile.existsSync()) {
-        try {
-          dbFile.deleteSync();
-        } catch (_) {}
-      }
-      uncompressedTempFile.renameSync(dbPath);
+      // 5. Swap in the new timetable, keeping the user's saved trips
+      replaceTransitDatabase(
+        targetPath: dbPath,
+        incomingPath: uncompressedTempPath,
+      );
 
       // Clean up temp compressed file
       if (gzTempFile.existsSync()) {
